@@ -16,17 +16,23 @@ from werkzeug.utils import secure_filename
 
 # ----- 应用配置 -----
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
-INSTANCE_DIR = os.path.join(BASE_DIR, 'instance')
-LOCAL_UPLOAD_DIR = os.path.join(BASE_DIR, 'static', 'uploads')
 
-os.makedirs(INSTANCE_DIR, exist_ok=True)
+# Render 上挂载持久化磁盘到 /var/data；其他环境用本地目录
+if os.environ.get('RENDER'):
+    DATA_DIR = '/var/data'
+else:
+    DATA_DIR = os.path.join(BASE_DIR, 'instance')
+
+os.makedirs(DATA_DIR, exist_ok=True)
+LOCAL_UPLOAD_DIR = os.path.join(DATA_DIR, 'uploads')
 os.makedirs(LOCAL_UPLOAD_DIR, exist_ok=True)
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'change-this-secret-key-in-production')
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16MB
 
-# 数据库：优先用 DATABASE_URL（Render 自动注入），否则用本地 SQLite
+# 数据库：优先用 DATABASE_URL（PostgreSQL），否则用 SQLite
+# SQLite 在 Render 上会存到持久化磁盘 /var/data
 database_url = os.environ.get('DATABASE_URL')
 if database_url:
     # Render 给的 URL 可能是 postgres://，SQLAlchemy 需要 postgresql://
@@ -34,8 +40,8 @@ if database_url:
         database_url = database_url.replace('postgres://', 'postgresql://', 1)
     app.config['SQLALCHEMY_DATABASE_URI'] = database_url
 else:
-    os.makedirs(INSTANCE_DIR, exist_ok=True)
-    app.config['SQLALCHEMY_DATABASE_URI'] = f"sqlite:///{os.path.join(INSTANCE_DIR, 'album.db')}"
+    db_path = os.path.join(DATA_DIR, 'album.db')
+    app.config['SQLALCHEMY_DATABASE_URI'] = f"sqlite:///{db_path}"
 
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
@@ -304,7 +310,8 @@ def delete_photo(photo_id):
 
 @app.route('/uploads/<filename>')
 def uploaded_file(filename):
-    return app.send_static_file(f"uploads/{filename}")
+    from flask import send_from_directory
+    return send_from_directory(LOCAL_UPLOAD_DIR, filename)
 
 
 # ----- 管理员功能 -----
