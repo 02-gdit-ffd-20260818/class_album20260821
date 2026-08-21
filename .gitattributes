@@ -1,0 +1,6 @@
+*.* linguist-detectable=true
+*.py linguist-detectable=true
+*.html linguist-detectable=true
+*.md linguist-detectable=true
+*.css linguist-detectable=true
+*.js linguist-detectable=true

@@ -14,15 +14,22 @@ from werkzeug.utils import secure_filename
 
 # ----- 应用配置 -----
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
-INSTANCE_DIR = os.path.join(BASE_DIR, 'instance')
-UPLOAD_DIR = os.path.join(BASE_DIR, 'static', 'uploads')
 
-os.makedirs(INSTANCE_DIR, exist_ok=True)
+# 不同部署平台的数据目录
+# - Hugging Face Spaces 持久化卷挂载到 /data
+# - 本地/其他平台用项目内的 instance 目录
+if os.path.exists('/data'):
+    DATA_DIR = '/data'
+else:
+    DATA_DIR = os.path.join(BASE_DIR, 'instance')
+
+UPLOAD_DIR = os.path.join(DATA_DIR, 'uploads')
+os.makedirs(DATA_DIR, exist_ok=True)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'change-this-secret-key-in-production')
-app.config['SQLALCHEMY_DATABASE_URI'] = f"sqlite:///{os.path.join(INSTANCE_DIR, 'album.db')}"
+app.config['SQLALCHEMY_DATABASE_URI'] = f"sqlite:///{os.path.join(DATA_DIR, 'album.db')}"
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16MB 单文件上限
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'}
