@@ -1,8 +1,7 @@
 """
-WSGI 入口文件 - PythonAnywhere 用
-在 PythonAnywhere 的 Web 选项卡中：
-  Source code: /home/<your-username>/class_album
-  WSGI configuration file: 填写 /home/<your-username>/class_album/wsgi.py
+WSGI 入口文件 - 同时支持 Render 和 PythonAnywhere
+- Render 用 gunicorn 加载 app:app
+- PythonAnywhere 在 WSGI 配置文件中调用 application
 """
 import sys
 import os

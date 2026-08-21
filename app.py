@@ -1,39 +1,62 @@
 """
 班级相册管理项目
-Flask + SQLite
+Flask + SQLite (本地) / PostgreSQL (Render)
 """
 import os
 import uuid
+import base64
 from datetime import datetime
 from functools import wraps
+from urllib.parse import urlparse
 from flask import (Flask, render_template, request, redirect, url_for,
-                   flash, session, send_from_directory, abort)
+                   flash, session)
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 
 # ----- 应用配置 -----
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
-
-# 部署到 PythonAnywhere 时使用 /home/<用户名>/class_album/instance
-if os.environ.get('PYTHONANYWHERE_DOMAIN'):
-    INSTANCE_DIR = os.path.join(BASE_DIR, 'instance')
-    UPLOAD_DIR = os.path.join(BASE_DIR, 'static', 'uploads')
-else:
-    INSTANCE_DIR = os.path.join(BASE_DIR, 'instance')
-    UPLOAD_DIR = os.path.join(BASE_DIR, 'static', 'uploads')
+INSTANCE_DIR = os.path.join(BASE_DIR, 'instance')
+LOCAL_UPLOAD_DIR = os.path.join(BASE_DIR, 'static', 'uploads')
 
 os.makedirs(INSTANCE_DIR, exist_ok=True)
-os.makedirs(UPLOAD_DIR, exist_ok=True)
+os.makedirs(LOCAL_UPLOAD_DIR, exist_ok=True)
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'change-this-secret-key-in-production')
-app.config['SQLALCHEMY_DATABASE_URI'] = f"sqlite:///{os.path.join(INSTANCE_DIR, 'album.db')}"
+app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16MB
+
+# 数据库：优先用 DATABASE_URL（Render 自动注入），否则用本地 SQLite
+database_url = os.environ.get('DATABASE_URL')
+if database_url:
+    # Render 给的 URL 可能是 postgres://，SQLAlchemy 需要 postgresql://
+    if database_url.startswith('postgres://'):
+        database_url = database_url.replace('postgres://', 'postgresql://', 1)
+    app.config['SQLALCHEMY_DATABASE_URI'] = database_url
+else:
+    os.makedirs(INSTANCE_DIR, exist_ok=True)
+    app.config['SQLALCHEMY_DATABASE_URI'] = f"sqlite:///{os.path.join(INSTANCE_DIR, 'album.db')}"
+
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16MB 单文件上限
+
+# 照片存储：如果是 Render 且配了 CLOUDINARY，就用 Cloudinary；否则用本地磁盘
+USE_CLOUDINARY = bool(os.environ.get('CLOUDINARY_URL'))
+
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'}
 
 db = SQLAlchemy(app)
+
+
+# ----- Cloudinary 可选集成 -----
+cloudinary_client = None
+if USE_CLOUDINARY:
+    try:
+        import cloudinary
+        import cloudinary.uploader
+        cloudinary.config(url=os.environ['CLOUDINARY_URL'])
+        cloudinary_client = cloudinary
+    except ImportError:
+        app.logger.warning('cloudinary 包未安装，将使用本地存储')
 
 
 # ----- 模型 -----
@@ -57,7 +80,10 @@ class User(db.Model):
 
 class Photo(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    filename = db.Column(db.String(200), nullable=False)
+    # 存储方式：local 走 static/uploads/<filename>；cloudinary 存 secure_url
+    filename = db.Column(db.String(500), nullable=False)  # 文件名或 cloudinary public_id
+    storage = db.Column(db.String(20), default='local', nullable=False)  # local / cloudinary
+    url = db.Column(db.String(500))  # cloudinary 的访问 URL
     title = db.Column(db.String(200))
     description = db.Column(db.Text)
     uploader_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
@@ -65,10 +91,53 @@ class Photo(db.Model):
 
     uploader = db.relationship('User', backref=db.backref('photos', lazy=True))
 
+    def get_url(self):
+        if self.storage == 'cloudinary' and self.url:
+            return self.url
+        return url_for('uploaded_file', filename=self.filename)
+
 
 # ----- 工具函数 -----
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+
+
+def save_photo(file):
+    """保存照片到 Cloudinary 或本地，返回 (filename, storage, url)"""
+    ext = file.filename.rsplit('.', 1)[1].lower()
+    new_name = f"album_{uuid.uuid4().hex}.{ext}"
+
+    if cloudinary_client:
+        try:
+            result = cloudinary_client.uploader.upload(
+                file,
+                public_id=f"class_album/{new_name.rsplit('.', 1)[0]}",
+                folder="class_album",
+                overwrite=True,
+                resource_type="image",
+            )
+            return result.get('public_id', new_name), 'cloudinary', result.get('secure_url')
+        except Exception as e:
+            app.logger.warning(f'Cloudinary 上传失败，回退本地: {e}')
+
+    # 本地存储
+    safe_name = secure_filename(new_name)
+    save_path = os.path.join(LOCAL_UPLOAD_DIR, safe_name)
+    file.save(save_path)
+    return safe_name, 'local', None
+
+
+def delete_photo_file(photo):
+    if photo.storage == 'cloudinary' and cloudinary_client:
+        try:
+            cloudinary_client.uploader.destroy(photo.filename)
+        except Exception:
+            pass
+    else:
+        try:
+            os.remove(os.path.join(LOCAL_UPLOAD_DIR, photo.filename))
+        except OSError:
+            pass
 
 
 def login_required(view):
@@ -182,13 +251,17 @@ def upload():
             flash('仅支持 png/jpg/jpeg/gif/webp/bmp 格式', 'danger')
             return redirect(url_for('upload'))
 
-        ext = file.filename.rsplit('.', 1)[1].lower()
-        new_name = f"{uuid.uuid4().hex}.{ext}"
-        save_path = os.path.join(UPLOAD_DIR, secure_filename(new_name))
-        file.save(save_path)
+        try:
+            filename, storage, url = save_photo(file)
+        except Exception as e:
+            app.logger.exception('上传失败')
+            flash(f'上传失败：{e}', 'danger')
+            return redirect(url_for('upload'))
 
         photo = Photo(
-            filename=secure_filename(new_name),
+            filename=filename,
+            storage=storage,
+            url=url,
             title=title or '未命名',
             description=description,
             uploader_id=session['user_id'],
@@ -222,10 +295,7 @@ def delete_photo(photo_id):
     if not (user.is_admin or photo.uploader_id == user.id):
         flash('无权删除该照片', 'danger')
         return redirect(url_for('gallery'))
-    try:
-        os.remove(os.path.join(UPLOAD_DIR, photo.filename))
-    except OSError:
-        pass
+    delete_photo_file(photo)
     db.session.delete(photo)
     db.session.commit()
     flash('已删除', 'success')
@@ -234,7 +304,7 @@ def delete_photo(photo_id):
 
 @app.route('/uploads/<filename>')
 def uploaded_file(filename):
-    return send_from_directory(UPLOAD_DIR, filename)
+    return app.send_static_file(f"uploads/{filename}")
 
 
 # ----- 管理员功能 -----
@@ -266,7 +336,9 @@ def delete_user(user_id):
         flash('不能删除自己', 'danger')
         return redirect(url_for('admin_panel'))
     user = User.query.get_or_404(user_id)
-    Photo.query.filter_by(uploader_id=user.id).delete()
+    for p in Photo.query.filter_by(uploader_id=user.id).all():
+        delete_photo_file(p)
+        db.session.delete(p)
     db.session.delete(user)
     db.session.commit()
     flash('用户已删除', 'success')
@@ -293,7 +365,7 @@ def init_db():
 
 if __name__ == '__main__':
     init_db()
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)), debug=True)
 else:
-    # 在 PythonAnywhere 通过 WSGI 加载时也要建库
+    # 在 Render / PythonAnywhere 通过 WSGI 加载时也要建库
     init_db()
