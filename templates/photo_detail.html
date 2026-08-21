@@ -1,0 +1,18 @@
+{% extends 'base.html' %}
+{% block title %}{{ photo.title }} - 班级相册{% endblock %}
+{% block content %}
+<div class="card">
+    <p><a href="{{ url_for('gallery') }}">← 返回相册</a></p>
+    <img src="{{ url_for('uploaded_file', filename=photo.filename) }}" style="max-width:100%;border-radius:8px;">
+    <h1>{{ photo.title }}</h1>
+    <p style="color:#6b7280;">上传者：{{ photo.uploader.username }} · {{ photo.created_at.strftime('%Y-%m-%d %H:%M') }}</p>
+    {% if photo.description %}
+        <p>{{ photo.description }}</p>
+    {% endif %}
+    {% if current_user and (current_user.is_admin or photo.uploader_id == current_user.id) %}
+        <form method="post" action="{{ url_for('delete_photo', photo_id=photo.id) }}" onsubmit="return confirm('确定删除这张照片？');">
+            <button class="btn btn-danger" type="submit">删除这张照片</button>
+        </form>
+    {% endif %}
+</div>
+{% endblock %}

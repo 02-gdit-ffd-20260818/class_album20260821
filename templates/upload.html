@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% block title %}上传照片 - 班级相册{% endblock %}
+{% block content %}
+<div class="card" style="max-width:520px;margin:0 auto;">
+    <h1>上传照片</h1>
+    <form method="post" enctype="multipart/form-data">
+        <div class="field">
+            <label>选择照片（最大 16MB，支持 png/jpg/jpeg/gif/webp/bmp）</label>
+            <input type="file" name="photo" accept="image/*" required>
+        </div>
+        <div class="field">
+            <label>标题</label>
+            <input type="text" name="title" maxlength="200">
+        </div>
+        <div class="field">
+            <label>描述</label>
+            <textarea name="description"></textarea>
+        </div>
+        <button class="btn btn-primary" type="submit">上传</button>
+        <a class="btn btn-secondary" href="{{ url_for('gallery') }}">取消</a>
+    </form>
+</div>
+{% endblock %}

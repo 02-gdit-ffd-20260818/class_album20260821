@@ -1,0 +1,31 @@
+{% extends 'base.html' %}
+{% block title %}首页 - 班级相册{% endblock %}
+{% block content %}
+<div class="card">
+    <h1>欢迎来到班级相册</h1>
+    <p>在这里记录班级生活的每一个精彩瞬间。{% if not current_user %}<a href="{{ url_for('register') }}">立即注册</a>或<a href="{{ url_for('login') }}">登录</a>后即可上传照片。{% endif %}</p>
+    <p>
+        <a class="btn btn-primary" href="{{ url_for('gallery') }}">浏览全部相册</a>
+        {% if current_user %}
+            <a class="btn btn-secondary" href="{{ url_for('upload') }}">上传新照片</a>
+        {% endif %}
+    </p>
+</div>
+
+<h2 style="margin-top:24px;">最新照片</h2>
+{% if photos %}
+<div class="grid">
+    {% for p in photos %}
+    <a href="{{ url_for('photo_detail', photo_id=p.id) }}" class="photo-card">
+        <img src="{{ url_for('uploaded_file', filename=p.filename) }}" alt="{{ p.title }}">
+        <div class="meta">
+            <b>{{ p.title }}</b>
+            <small>by {{ p.uploader.username }} · {{ p.created_at.strftime('%Y-%m-%d') }}</small>
+        </div>
+    </a>
+    {% endfor %}
+</div>
+{% else %}
+<p>还没有照片，{% if current_user %}<a href="{{ url_for('upload') }}">上传</a>第一张吧{% else %}<a href="{{ url_for('login') }}">登录</a>后上传{% endif %}。</p>
+{% endif %}
+{% endblock %}
